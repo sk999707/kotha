@@ -125,10 +125,23 @@ const ZEGO_APP_ID = 669332938;
 const ZEGO_SECRET = "73e9fbddd895509aeaf852fbff5f457c";
 let zp = null, inCall = false, curCall = null;
 
+const VAPID_PUBLIC = "BEcKmWtLWTr2GlQx4RYQoul-5ANOUJlsuh2votI55FRlgtE4mE8i--BEwYfEFpbLfdx3GX29FFdmB6BeOANbaPI";
+const PUSH_URL = "https://kotha-push.ruman0181810.workers.dev";
+const u8 = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
+async function ensurePush() {
+  try {
+    const user = auth.currentUser;
+    if (!user || !("PushManager" in window) || !("Notification" in window) || Notification.permission !== "granted") return;
+    const reg = await navigator.serviceWorker.ready;
+    const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: u8(VAPID_PUBLIC)});
+    await setDoc(doc(db, "users", user.uid), {push: JSON.stringify(sub)}, {merge: true});
+  } catch (e) { console.warn("push", e); }
+}
+
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 
 function syncNotifBtn() { $("notif").hidden = !("Notification" in window) || Notification.permission !== "default"; }
-$("notif").onclick = async () => { try { await Notification.requestPermission(); } catch (e) {} syncNotifBtn(); };
+$("notif").onclick = async () => { try { await Notification.requestPermission(); } catch (e) {} syncNotifBtn(); ensurePush(); };
 syncNotifBtn();
 
 let ringTimer = null, actx = null;
@@ -232,6 +245,7 @@ async function startCall(me, other, video) {
   try {
     await setDoc(doc(db, "calls", other.id), {from: me.uid, fromName: me.displayName || "", roomID, video, ts: Date.now()});
   } catch (e) { curCall = null; alert("কল শুরু করা যায়নি।"); return; }
+  fetch(PUSH_URL, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({to: other.id})}).catch(() => {});
   joinCall(me, roomID, video);
 }
 
@@ -280,6 +294,7 @@ onAuthStateChanged(auth, user => {
   if (unsubCall) unsubCall();
   if (!user) { show("auth"); return; }
   show("list");
+  ensurePush();
   unsubCall = onSnapshot(doc(db, "calls", user.uid), snap => {
     if (!snap.exists()) {
       $("incoming").hidden = true; stopRing();
